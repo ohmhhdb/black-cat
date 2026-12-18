@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Black Cat & Roses (ASCII 3D)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #050505;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      user-select: none;
+    }
+    canvas {
+      display: block;
+      background: #050505;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d", { alpha: false });
+
+    const TAU = Math.PI * 2;
+    const GOLDEN = Math.PI * (3 - Math.sqrt(5));
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const smoothstep = (lo, hi, x) => {
+      const t = clamp((x - lo) / (hi - lo), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    const mixColor = (c1, c2, t) => [
+      c1[0] + (c2[0] - c1[0]) * t,
+      c1[1] + (c2[1] - c1[1]) * t,
+      c1[2] + (c2[2] - c1[2]) * t
+    ];
+    const norm3 = (x, y, z) => {
+      const l = Math.hypot(x, y, z) || 1e-9;
+      return [x / l, y / l, z / l];
+    };
+    const cross3 = (a, b) => [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0]
+    ];
+
+    const KEY_LIGHT = norm3(-0.45, 0.72, 0.55);
+    const RIM_LIGHT = norm3(0.85, 0.35, -0.25);
+
+    // วัสดุและชุดตัวอักษร ASCII
+    const MAT = { EMPTY: 0, CAT: 1, EAR_IN: 2, EYE: 3, PUPIL: 4, NOSE: 5, ROSE: 6, LEAF: 7, STEM: 8, SPARKLE: 9 };
+    const TOKENS = [
+      [" ", " ", " "],
+      ["..", "meow", "purr()"],
+      ["~;", "nya~", "pink[]"],
+      ["OO", "00", "@@"],
+      ["##", "88", "##"],
+      ["vv", "w", "owo"],
+      ["(;)", "rose()", "bloom{}"],
+      [";,", "leaf;", "leaf()"],
+      ["||", "//", "stem"],
+      ["*", "+", "love"]
+    ];
+
+    function bezier(p, t) {
+      const u = 1 - t;
+      return [
+        u * u * u * p[0][0] + 3 * t * u * u * p[1][0] + 3 * t * t * u * p[2][0] + t * t * t * p[3][0],
+        u * u * u * p[0][1] + 3 * t * u * u * p[1][1] + 3 * t * t * u * p[2][1] + t * t * t * p[3][1],
+        u * u * u * p[0][2] + 3 * t * u * u * p[1][2] + 3 * t * t * u * p[2][2] + t * t * t * p[3][2]
+      ];
+    }
+
+    function flowerFrame(axis, spin) {
+      const ref = Math.abs(axis[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0];
+      const side = norm3(...cross3(ref, axis));
+      const other = cross3(side, axis);
+      const c = Math.cos(spin), s = Math.sin(spin);
+      return [
+        [c * side[0] + s * other[0], c * side[1] + s * other[1], c * side[2] + s * other[2]],
+        axis,
+        [c * other[0] - s * side[0], c * other[1] - s * side[1], c * other[2] - s * side[2]]
+      ];
+    }
+
+    function sampleSphere(center, rx, ry, rz, rings, sectors, col, mat, outList) {
+      for (let i = 0; i <= rings; i++) {
+        const v = -1 + (2 * i) / rings;
+        const phi = Math.asin(v);
+        const cosP = Math.cos(phi), sinP = Math.sin(phi);
+        for (let j = 0; j < sectors; j++) {
+          const theta = (TAU * j) / sectors;
+          const nx = cosP * Math.cos(theta);
+          const ny = sinP;
+          const nz = cosP * Math.sin(theta);
+          outList.push({
+            x: center[0] + nx * rx,
+            y: center[1] + ny * ry,
+            z: center[2] + nz * rz,
+            nx, ny, nz,
+            r: col[0], g: col[1], b: col[2],
+            mat
+          });
+        }
+      }
+    }
+
+    function sampleTube(p1, p2, r1, r2, steps, radial, col, mat, outList) {
+      const dx = p2[0] - p1[0], dy = p2[1] - p1[1], dz = p2[2] - p1[2];
+      const axis = norm3(dx, dy, dz);
+      const ref = Math.abs(axis[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0];
+      const side = norm3(...cross3(ref, axis));
+      const up = cross3(side, axis);
+
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const r = r1 + (r2 - r1) * t;
+        const cx = p1[0] + dx * t;
+        const cy = p1[1] + dy * t;
+        const cz = p1[2] + dz * t;
+        for (let j = 0; j < radial; j++) {
+          const a = (TAU * j) / radial;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const nx = side[0] * ca + up[0] * sa;
+          const ny = side[1] * ca + up[1] * sa;
+          const nz = side[2] * ca + up[2] * sa;
+          outList.push({
+            x: cx + nx * r, y: cy + ny * r, z: cz + nz * r,
+            nx, ny, nz,
+            r: col[0], g: col[1], b: col[2],
+            mat
+          });
+        }
+      }
+    }
+
+    // สร้างใบหูแมวทรงสามเหลี่ยมโค้งมน
+    function sampleCatEar(base, tip, width, earCol, innerCol, outList) {
+      const dir = [tip[0] - base[0], tip[1] - base[1], tip[2] - base[2]];
+      const side = [width, 0, 0];
+      const stepsH = 12, stepsW = 10;
+      for (let ih = 0; ih <= stepsH; ih++) {
+        const t = ih / stepsH;
+        const wScale = (1 - t) * 0.95 + 0.05;
+        for (let iw = -stepsW; iw <= stepsW; iw++) {
+          const u = iw / stepsW;
+          const arch = Math.cos(u * Math.PI * 0.5);
+          const px = base[0] + dir[0] * t + side[0] * u * wScale;
+          const py = base[1] + dir[1] * t * arch;
+          const pz = base[2] + dir[2] * t - Math.abs(u) * 0.08 * (1 - t);
+
+          // ด้านหน้าและด้านหลังหู
+          outList.push({
+            x: px, y: py, z: pz - 0.03,
+            nx: u * 0.4, ny: 0.4, nz: -0.8,
+            r: earCol[0], g: earCol[1], b: earCol[2],
+            mat: MAT.CAT
+          });
+          const isInner = t > 0.15 && t < 0.82 && Math.abs(u) < 0.58;
+          const c = isInner ? innerCol : earCol;
+          outList.push({
+            x: px, y: py, z: pz + 0.03,
+            nx: u * 0.3, ny: 0.3, nz: 0.9,
+            r: c[0], g: c[1], b: c[2],
+            mat: isInner ? MAT.EAR_IN : MAT.CAT
+          });
+        }
+      }
+    }
+
+    // สร้างดอกกุหลาบ 3 มิติแบบกลีบซ้อนวนก้นหอย
+    function sampleRose(origin, axis, size, lightCol, darkCol, spin, outList) {
+      const frame = flowerFrame(axis, spin);
+      const petals = 18;
+      for (let k = 0; k < petals; k++) {
+        const q = k / (petals - 1);
+        const reach = size * (0.92 + 0.25 * q);
+        const span = 1.40 - 0.48 * q;
+        const lean = ((4 + 64 * Math.pow(q, 1.15)) * Math.PI) / 180;
+        for (let is = 0; is < 7; is++) {
+          const s = 0.22 + (0.78 * is) / 6;
+          const curl = 0.58 * q * smoothstep(0.60, 1.0, s);
+          for (let iu = -4; iu <= 4; iu++) {
+            const u = iu / 4;
+            const edge = 1.0 - 0.22 * Math.pow(Math.abs(u), 2.5);
+            const rad = 0.03 + 0.10 * q + reach * s * edge * Math.sin(lean) * 0.82 + 0.11 * curl;
+            const h = reach * s * edge * Math.cos(lean) * (1 - 0.12 * q) - 0.09 * curl + 0.06 * (1 - q);
+            const ang = GOLDEN * k + u * span;
+            const lx = rad * Math.cos(ang), ly = h, lz = rad * Math.sin(ang);
+
+            const px = origin[0] + lx * frame[0][0] + ly * frame[1][0] + lz * frame[2][0];
+            const py = origin[1] + lx * frame[0][1] + ly * frame[1][1] + lz * frame[2][1];
+            const pz = origin[2] + lx * frame[0][2] + ly * frame[1][2] + lz * frame[2][2];
+
+            const nx = norm3(
+              lx * frame[0][0] + axis[0] * 0.6 + lz * frame[2][0],
+              lx * frame[0][1] + axis[1] * 0.6 + lz * frame[2][1],
+              lx * frame[0][2] + axis[2] * 0.6 + lz * frame[2][2]
+            );
+            const tone = clamp(smoothstep(0.55, 1.0, s) * (0.85 + 0.15 * q), 0, 1);
+            const col = mixColor(darkCol, lightCol, tone);
+            outList.push({ x: px, y: py, z: pz, nx: nx[0], ny: nx[1], nz: nx[2], r: col[0], g: col[1], b: col[2], mat: MAT.ROSE });
+          }
+        }
+      }
+    }
+
+    // สร้างใบกุหลาบหยักขอบ
+    function sampleRoseLeaf(origin, dir, len, wid, outList) {
+      const axis = norm3(...dir);
+      const side = norm3(...cross3(axis, [0, 1, 0]));
+      const up = cross3(side, axis);
+      for (let is = 0; is <= 12; is++) {
+        const s = is / 12;
+        const w = wid * Math.pow(Math.sin(Math.PI * Math.pow(s, 0.75)), 0.75);
+        for (let iv = -3; iv <= 3; iv++) {
+          const v = iv / 3;
+          const arch = 0.08 * Math.sin(s * Math.PI) - 0.03 * Math.abs(v);
+          const px = origin[0] + axis[0] * len * s + side[0] * w * v + up[0] * arch;
+          const py = origin[1] + axis[1] * len * s + side[1] * w * v + up[1] * arch;
+          const pz = origin[2] + axis[2] * len * s + side[2] * w * v + up[2] * arch;
+          const col = mixColor([18, 56, 30], [88, 152, 68], clamp(0.35 + 0.55 * s, 0, 1));
+          outList.push({ x: px, y: py, z: pz, nx: up[0], ny: up[1], nz: up[2], r: col[0], g: col[1], b: col[2], mat: MAT.LEAF });
+        }
+      }
+    }
+
+    // ละอองกลีบกุหลาบและแสงระยิบระยับลอยรอบๆ
+    const floatingPetals = Array.from({ length: 45 }, (_, i) => ({
+      angle: (TAU * i) / 45,
+      radius: 1.35 + (i % 6) * 0.25,
+      yBase: -1.4 + ((i * 0.43) % 3.2),
+      speed: 0.4 + (i % 4) * 0.15,
+      isPink: i % 3 === 0
+    }));
+
+    // --- ตั้งค่า Canvas ---
+    let width = 0, height = 0, cellW = 7, cellH = 10, cols = 0, rows = 0;
+    let zBuf, rBuf, gBuf, bBuf, matBuf;
+
+    function resize() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width;
+      canvas.height = height;
+
+      const fontSize = Math.max(9, Math.round((Math.min(width, height) / 860) * 11.5));
+      ctx.font = `bold ${fontSize}px Consolas, "JetBrains Mono", "Courier New", monospace`;
+      cellW = Math.max(6, Math.ceil(ctx.measureText("0").width));
+      cellH = Math.max(8, Math.round(fontSize * 0.96));
+      cols = Math.ceil(width / cellW);
+      rows = Math.ceil(height / cellH);
+
+      const total = cols * rows;
+      zBuf = new Float32Array(total);
+      rBuf = new Float32Array(total);
+      gBuf = new Float32Array(total);
+      bBuf = new Float32Array(total);
+      matBuf = new Uint8Array(total);
+    }
+
+    window.addEventListener("resize", resize);
+    resize();
+
+    // --- การควบคุมเมาส์และคีย์บอร์ด ---
+    let timeSec = 0;
+    let paused = false;
+    let manualYaw = 0;
+    let dragging = false;
+    let lastX = 0;
+
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") { paused = !paused; e.preventDefault(); }
+    });
+    canvas.addEventListener("mousedown", (e) => { dragging = true; lastX = e.clientX; });
+    window.addEventListener("mouseup", () => { dragging = false; });
+    window.addEventListener("mousemove", (e) => {
+      if (dragging) {
+        manualYaw += (e.clientX - lastX) * 0.008;
+        lastX = e.clientX;
+      }
+    });
+
+    // --- วาดแต่ละเฟรม ---
+    let lastNow = performance.now();
+
+    function render(now) {
+      const dt = Math.min((now - lastNow) / 1000, 0.1);
+      lastNow = now;
+      if (!paused) timeSec += dt;
+
+      const breath = Math.sin(timeSec * 2.4) * 0.035;
+      const headTilt = Math.sin(timeSec * 1.4) * 0.06;
+      const earTwitch = Math.pow(Math.max(0, Math.sin(timeSec * 3.1)), 12) * 0.08;
+      const blink = Math.pow(Math.max(0, Math.sin(timeSec * 0.9)), 28); // กะพริบตาเป็นระยะ
+
+      // โทนสีแมวดำ (ใช้เทาเข้มอมน้ำเงินเพื่อให้เห็นมิติแสงเงาชัดบนพื้นหลังดำ)
+      const FUR_DARK = [48, 52, 68];
+      const FUR_CHEST = [68, 74, 96];
+      const EAR_PINK = [245, 145, 175];
+      const EYE_GOLD = [255, 210, 65];
+      const PUPIL_COL = [15, 15, 20];
+      const NOSE_PINK = [255, 130, 165];
+
+      const pts = [];
+
+      // 1. ลำตัวแมวดำนั่งตัวตรงน่ารัก
+      const bodyCenter = [0, -0.58 + breath * 0.4, -0.08];
+      sampleSphere(bodyCenter, 0.56, 0.68, 0.52, 20, 26, FUR_DARK, MAT.CAT, pts);
+      // ขนหน้าอกฟูๆ
+      sampleSphere([0, -0.35 + breath * 0.4, 0.34], 0.30, 0.34, 0.22, 10, 16, FUR_CHEST, MAT.CAT, pts);
+
+      // ขาหลังที่นั่งพับอยู่ด้านข้าง
+      for (const side of [-1, 1]) {
+        sampleSphere([side * 0.46, -1.02, -0.02], 0.24, 0.22, 0.32, 10, 14, FUR_DARK, MAT.CAT, pts);
+        sampleSphere([side * 0.44, -1.16, 0.24], 0.14, 0.10, 0.18, 7, 10, FUR_CHEST, MAT.CAT, pts);
+      }
+
+      // 2. หางแมวดำยาวโค้งตวัดไปมาด้านหลัง
+      const tailSway = Math.sin(timeSec * 2.2) * 0.45;
+      const tailCurve = [
+        [0, -1.05, -0.48],
+        [tailSway * 0.6, -0.95, -0.95],
+        [tailSway * 1.3, -0.25, -1.05],
+        [tailSway * 1.6, 0.45, -0.75]
+      ];
+      for (let i = 0; i <= 24; i++) {
+        const t = i / 24;
+        const p = bezier(tailCurve, t);
+        const r = 0.11 * (1 - 0.35 * t);
+        sampleSphere(p, r, r, r, 6, 10, FUR_DARK, MAT.CAT, pts);
+      }
+
+      // 3. หัวแมวกลมโต + หูแมว + ตาโตสีเหลืองทอง
+      const headPos = [headTilt * 0.4, 0.42 + breath, 0.05];
+      sampleSphere(headPos, 0.56, 0.48, 0.50, 20, 28, FUR_DARK, MAT.CAT, pts);
+      // แก้มป่องๆ
+      for (const side of [-1, 1]) {
+        sampleSphere([headPos[0] + side * 0.34, headPos[1] - 0.12, headPos[2] + 0.22], 0.24, 0.19, 0.22, 9, 14, FUR_DARK, MAT.CAT, pts);
+      }
+
+      // หูแมว 2 ข้าง
+      sampleCatEar(
+        [headPos[0] - 0.34, headPos[1] + 0.32, headPos[2] + 0.02],
+        [headPos[0] - 0.52 - earTwitch, headPos[1] + 0.88 - earTwitch, headPos[2] + 0.06],
+        0.22, FUR_DARK, EAR_PINK, pts
+      );
+      sampleCatEar(
+        [headPos[0] + 0.34, headPos[1] + 0.32, headPos[2] + 0.02],
+        [headPos[0] + 0.52, headPos[1] + 0.88, headPos[2] + 0.06],
+        0.22, FUR_DARK, EAR_PINK, pts
+      );
+
+      // ดวงตากลมโตสีเหลืองอำพัน + แววตา
+      const eyeOpenY = 0.135 * (1 - blink * 0.88);
+      for (const side of [-1, 1]) {
+        const ex = headPos[0] + side * 0.22;
+        const ey = headPos[1] + 0.03;
+        const ez = headPos[2] + 0.44;
+        sampleSphere([ex, ey, ez], 0.125, eyeOpenY, 0.06, 10, 16, EYE_GOLD, MAT.EYE, pts);
+        if (blink < 0.6) {
+          // รูม่านตาแมว
+          sampleSphere([ex - side * 0.01, ey, ez + 0.045], 0.055, eyeOpenY * 0.78, 0.03, 7, 12, PUPIL_COL, MAT.PUPIL, pts);
+          // จุดแสงสะท้อนในตา (Kira Kira)
+          sampleSphere([ex - 0.035, ey + 0.04, ez + 0.065], 0.026, 0.026, 0.02, 5, 8, [255, 255, 255], MAT.SPARKLE, pts);
+        }
+      }
+
+      // จมูกชมพูเล็กๆ + ปากแมวรูปตัว w + หนวดแมว
+      const nosePos = [headPos[0], headPos[1] - 0.11, headPos[2] + 0.49];
+      sampleSphere(nosePos, 0.052, 0.036, 0.03, 6, 10, NOSE_PINK, MAT.NOSE, pts);
+      for (const side of [-1, 1]) {
+        // ปากโค้ง w
+        sampleTube(
+          [nosePos[0], nosePos[1] - 0.03, nosePos[2]],
+          [nosePos[0] + side * 0.07, nosePos[1] - 0.07, nosePos[2] - 0.01],
+          0.012, 0.012, 4, 6, NOSE_PINK, MAT.NOSE, pts
+        );
+        // หนวดแมว 3 เส้น
+        for (let w = -1; w <= 1; w++) {
+          sampleTube(
+            [headPos[0] + side * 0.36, nosePos[1] + w * 0.045, headPos[2] + 0.32],
+            [headPos[0] + side * 0.78, nosePos[1] + w * 0.08 + 0.02, headPos[2] + 0.22],
+            0.009, 0.006, 6, 6, [175, 185, 210], MAT.SPARKLE, pts
+          );
+        }
+      }
+
+      // 4. อุ้งเท้าหน้าทั้งสองข้างโอบกอดช่อดอกกุหลาบไว้ตรงกลาง
+      for (const side of [-1, 1]) {
+        const shoulder = [side * 0.42, -0.28 + breath * 0.5, 0.15];
+        const paw = [side * 0.22, -0.52 + breath * 0.6, 0.56];
+        sampleTube(shoulder, paw, 0.14, 0.12, 8, 12, FUR_DARK, MAT.CAT, pts);
+        sampleSphere(paw, 0.13, 0.11, 0.13, 8, 12, FUR_CHEST, MAT.CAT, pts);
+      }
+
+      // 5. ช่อดอกกุหลาบ 5 ดอกในอ้อมกอดแมวดำ (สีแดงกำมะหยี่ + ชมพูพาสเทล)
+      const bouquetBase = [0, -1.05 + breath * 0.6, 0.48];
+      const rosesSpec = [
+        { top: [0.00, -0.18 + breath * 0.6, 0.66], axis: [0.0, 0.45, 0.89], size: 0.32, light: [255, 65, 105], dark: [120, 10, 35], spin: 0.2 },
+        { top: [-0.26, -0.28 + breath * 0.6, 0.62], axis: [-0.35, 0.42, 0.84], size: 0.28, light: [255, 145, 175], dark: [155, 35, 75], spin: 1.4 },
+        { top: [0.26, -0.28 + breath * 0.6, 0.62], axis: [0.35, 0.42, 0.84], size: 0.28, light: [255, 145, 175], dark: [155, 35, 75], spin: 2.5 },
+        { top: [-0.15, -0.46 + breath * 0.6, 0.72], axis: [-0.20, 0.22, 0.95], size: 0.27, light: [245, 45, 85], dark: [110, 8, 30], spin: 3.8 },
+        { top: [0.15, -0.46 + breath * 0.6, 0.72], axis: [0.20, 0.22, 0.95], size: 0.27, light: [245, 45, 85], dark: [110, 8, 30], spin: 5.1 }
+      ];
+
+      for (const r of rosesSpec) {
+        // ก้านกุหลาบสีเขียว
+        sampleTube(bouquetBase, r.top, 0.024, 0.022, 8, 8, [45, 115, 55], MAT.STEM, pts);
+        // ดอกกุหลาบ
+        sampleRose(r.top, norm3(...r.axis), r.size, r.light, r.dark, r.spin, pts);
+      }
+
+      // ใบกุหลาบประดับรอบช่อ
+      const leafSpecs = [
+        { pos: [-0.34, -0.36 + breath * 0.6, 0.56], dir: [-0.8, 0.3, 0.5] },
+        { pos: [0.34, -0.36 + breath * 0.6, 0.56], dir: [0.8, 0.3, 0.5] },
+        { pos: [-0.28, -0.58 + breath * 0.6, 0.64], dir: [-0.7, -0.3, 0.6] },
+        { pos: [0.28, -0.58 + breath * 0.6, 0.64], dir: [0.7, -0.3, 0.6] },
+        { pos: [0.0, -0.62 + breath * 0.6, 0.74], dir: [0.0, -0.5, 0.85] }
+      ];
+      for (const lf of leafSpecs) {
+        sampleRoseLeaf(lf.pos, lf.dir, 0.42, 0.16, pts);
+      }
+
+      // 6. กลีบกุหลาบลอยวนรอบๆ ตัวแมวดำ
+      for (const fp of floatingPetals) {
+        const ang = fp.angle + timeSec * fp.speed;
+        const y = fp.yBase + Math.sin(timeSec * 1.8 + fp.angle) * 0.16;
+        const col = fp.isPink ? [255, 150, 185] : [245, 65, 105];
+        pts.push({
+          x: Math.cos(ang) * fp.radius,
+          y,
+          z: Math.sin(ang) * fp.radius,
+          nx: 0, ny: 1, nz: 0,
+          r: col[0], g: col[1], b: col[2],
+          mat: MAT.SPARKLE
+        });
+      }
+
+      // --- ฉายภาพ 3D ลงตาราง ASCII ---
+      const autoYaw = Math.sin(timeSec * 0.65) * 0.42;
+      const yaw = autoYaw + manualYaw;
+      const tilt = (10 * Math.PI) / 180;
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const cx = Math.cos(tilt), sx = Math.sin(tilt);
+
+      const camDist = 6.2;
+      const focal = (Math.min(width, height) * camDist) / 3.4;
+      const halfW = width / 2;
+      const halfH = height / 2;
+
+      zBuf.fill(1e9);
+      rBuf.fill(0); gBuf.fill(0); bBuf.fill(0);
+      matBuf.fill(MAT.EMPTY);
+
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const rx = cy * p.x + sy * p.z;
+        const rz0 = -sy * p.x + cy * p.z;
+        const ry = cx * p.y - sx * rz0;
+        const rz = sx * p.y + cx * rz0;
+
+        const depth = camDist - rz;
+        if (depth <= 1) continue;
+
+        const scale = focal / depth;
+        const sx2d = halfW + scale * rx;
+        const sy2d = halfH - scale * (ry + 0.15);
+        const col = Math.floor(sx2d / cellW);
+        const row = Math.floor(sy2d / cellH);
+
+        if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+        const idx = row * cols + col;
+
+        if (depth < zBuf[idx]) {
+          zBuf[idx] = depth;
+          const rnx = cy * p.nx + sy * p.nz;
+          const rnz0 = -sy * p.nx + cy * p.nz;
+          const rny = cx * p.ny - sx * rnz0;
+
+          const diff = Math.max((rnx * KEY_LIGHT[0] + rny * KEY_LIGHT[1] + rnz0 * KEY_LIGHT[2] + 0.42) / 1.42, 0);
+          const rim = Math.max(rnx * RIM_LIGHT[0] + rny * RIM_LIGHT[1] + rnz0 * RIM_LIGHT[2], 0);
+          // เพิ่มแสงริมขอบ (Rim Light) ให้แมวดำเด่นชัดตัดกับพื้นหลังสีดำ
+          const light = (p.mat === MAT.EYE || p.mat === MAT.SPARKLE)
+            ? 1.25
+            : 0.46 + 0.72 * diff + 0.45 * rim;
+
+          rBuf[idx] = p.r * light;
+          gBuf[idx] = p.g * light;
+          bBuf[idx] = p.b * light;
+          matBuf[idx] = p.mat;
+        }
+      }
+
+      // เติมช่องว่างเล็กๆ ระหว่างตัวอักษร
+      for (let r = 1; r < rows - 1; r++) {
+        for (let c = 1; c < cols - 1; c++) {
+          const i = r * cols + c;
+          if (matBuf[i] === MAT.EMPTY && matBuf[i - 1] !== MAT.EMPTY && matBuf[i + 1] !== MAT.EMPTY) {
+            if (Math.abs(zBuf[i - 1] - zBuf[i + 1]) < 0.22) {
+              matBuf[i] = matBuf[i - 1];
+              rBuf[i] = (rBuf[i - 1] + rBuf[i + 1]) * 0.5;
+              gBuf[i] = (gBuf[i - 1] + gBuf[i + 1]) * 0.5;
+              bBuf[i] = (bBuf[i - 1] + bBuf[i + 1]) * 0.5;
+            }
+          }
+        }
+      }
+
+      // วาดตัวอักษรลงหน้าจอ
+      ctx.fillStyle = "#050505";
+      ctx.fillRect(0, 0, width, height);
+
+      const fontSize = Math.max(9, Math.round((Math.min(width, height) / 860) * 11.5));
+      ctx.font = `bold ${fontSize}px Consolas, "JetBrains Mono", "Courier New", monospace`;
+      ctx.textBaseline = "top";
+
+      for (let r = 0; r < rows; r++) {
+        const y = r * cellH;
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          const mat = matBuf[idx];
+          if (mat === MAT.EMPTY) continue;
+
+          const cr = clamp(Math.round(rBuf[idx]), 0, 255);
+          const cg = clamp(Math.round(gBuf[idx]), 0, 255);
+          const cb = clamp(Math.round(bBuf[idx]), 0, 255);
+          const lum = 0.3 * cr + 0.59 * cg + 0.11 * cb;
+          if (lum < 10) continue;
+
+          const tier = (lum > 65 ? 1 : 0) + (lum > 135 ? 1 : 0);
+          const word = TOKENS[mat][tier];
+          const ch = word[(c + 3 * r) % word.length];
+          if (ch === " ") continue;
+
+          ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+          ctx.fillText(ch, c * cellW, y);
+        }
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
